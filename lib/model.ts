@@ -1,4 +1,4 @@
-// The token radar's model, radar-2: one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model, radar-3: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and adds
 // pre-token protocols below the watchlist floor: the early rows the radar exists to find. A protocol
@@ -9,18 +9,21 @@
 //
 // Implied value follows only from the snapshot's own figures, never from a hardcoded list of names:
 //
-//   tvl_base     = TVL_SCALE x (tvl_usd / 1,000,000) ^ TVL_EXPONENT
-//                  TVL is log-compressed: a protocol with 55x the TVL is not worth 55x as much.
-//                  A token's implied value saturates, so the board is not a TVL ranking.
-//   growth       = clamp(change_7d, -30, +25) per cent; the +4,448% outlier is clamped to +25.
-//   growthMult   = 1 + growth x 0.012 when growth is up, 1 + growth x 0.018 when it is down:
-//                  a falling TVL punishes more than a rising one rewards. Downside matters when
-//                  you farm: a protocol bleeding TVL is bleeding the users a token would reward.
-//   maturity     = 0.55 + 0.45 x (1 - exp(-age_days / 540))
-//                  Age raises value and saturates around two to three years: a protocol that has
-//                  run that long with no token has a record worth pricing. Past 1,200 days the
-//                  curve bends down again, up to 15% off: a protocol that old with no token is
-//                  also a protocol that never got around to launching one.
+//   tvl_base     = TVL_SCALE x (tvl_usd / 1,000,000) ^ 0.22
+//                  TVL is hard log-compressed: a protocol with 55x the TVL is worth only about
+//                  2.4x as much. A token's implied value saturates fast, so the board is not a
+//                  TVL ranking: the top of the board is decided by the other four factors.
+//   growth       = clamp(change_7d, -30, +12) per cent; the +4,448% outlier earns at most the
+//                  +12% bonus, the same as any weekly print above +12%.
+//   growthMult   = max(0.30, 1 + growth x 0.04 when growth is up, 1 + growth x 0.06 when it is
+//                  down): a falling TVL punishes 1.5x more than a rising one rewards, and a fall
+//                  past about -12% earns no less than 0.30x. Downside matters when you farm: a
+//                  protocol bleeding TVL is bleeding the users a token would reward.
+//   maturity     = 0.45 + 0.55 x (1 - exp(-age_days / 400))
+//                  Age raises value to a peak near two and a half years: a protocol that has run
+//                  that long with no token has a record worth pricing. Past 900 days the curve
+//                  bends down again, up to 30% off: a protocol that old with no token is also a
+//                  protocol that never got around to launching one.
 //   chainMult    = 1 + 0.03 x min(chains - 1, 4): breadth is a small factor, never the story.
 //   precedent    = 0.92 + 0.16 x (the share of this category's snapshot protocols that record a
 //                  token): categories where tokens usually launch are worth a little more. The
@@ -63,6 +66,8 @@ export interface ModelConstants {
   growth_cap: number;
   growth_up: number;
   growth_down: number;
+  /** The lowest the growth multiplier may go: a fall past about -12% earns no less than this. */
+  growth_min: number;
   maturity_floor: number;
   maturity_half_life_days: number;
   old_age_start_days: number;
@@ -77,17 +82,18 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  tvl_scale: 6_000_000,
-  tvl_exponent: 0.6,
+  tvl_scale: 30_000_000,
+  tvl_exponent: 0.22,
   growth_floor: -30,
-  growth_cap: 25,
-  growth_up: 0.012,
-  growth_down: 0.018,
-  maturity_floor: 0.55,
-  maturity_half_life_days: 540,
-  old_age_start_days: 1200,
-  old_age_max_discount: 0.15,
-  old_age_span_days: 645,
+  growth_cap: 12,
+  growth_up: 0.04,
+  growth_down: 0.06,
+  growth_min: 0.3,
+  maturity_floor: 0.45,
+  maturity_half_life_days: 400,
+  old_age_start_days: 900,
+  old_age_max_discount: 0.3,
+  old_age_span_days: 945,
   unknown_age_days: 365,
   chain_step: 0.03,
   chain_max_extra: 4,
@@ -97,7 +103,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
 export const EARLY_ROWS = 160;
@@ -268,7 +274,10 @@ export function impliedValue(
   const tvlBase = model.tvl_scale * Math.pow(Math.max(0, protocol.tvl_usd) / 1_000_000, model.tvl_exponent);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
-  const growthMult = growthPct >= 0 ? 1 + growthPct * model.growth_up : 1 + growthPct * model.growth_down;
+  const growthMult = Math.max(
+    model.growth_min,
+    growthPct >= 0 ? 1 + growthPct * model.growth_up : 1 + growthPct * model.growth_down,
+  );
   const ageForModel = age ?? model.unknown_age_days;
   let maturityMult = model.maturity_floor + (1 - model.maturity_floor) * (1 - Math.exp(-Math.max(0, ageForModel) / model.maturity_half_life_days));
   if (ageForModel > model.old_age_start_days) {

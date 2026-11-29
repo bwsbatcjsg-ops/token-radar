@@ -136,7 +136,7 @@ tbody tr[data-selected="true"] { background: var(--surface-2); box-shadow: inset
 
 .detail {
   position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 94vw); z-index: 10;
-  background: var(--surface); border-left: 1px solid var(--border); padding: var(--step-5);
+  background: var(--surface); border-left: 1px solid var(--border); padding: 12px var(--step-4);
   overflow-y: auto; color: var(--ink);
 }
 .detail[hidden] { display: none; }
@@ -148,18 +148,18 @@ tbody tr[data-selected="true"] { background: var(--surface-2); box-shadow: inset
 .close { flex: none; min-width: 32px; min-height: 32px; padding: 0 var(--step-2); white-space: nowrap; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); color: var(--ink); }
 .detail h2 { margin-top: var(--step-1); }
 .detail .sub { margin-top: var(--step-1); }
-.detail-section { margin-top: var(--step-5); padding-top: var(--step-4); border-top: 1px solid var(--border); }
-.detail-section h3 { margin-bottom: var(--step-2); }
-.equation { display: grid; gap: var(--step-2); font-family: var(--font-num); font-size: 13px; }
+.detail-section { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border); }
+.detail-section h3 { margin-bottom: 6px; }
+.equation { display: grid; gap: 2px; font-family: var(--font-num); font-size: 12px; }
 .equation div { display: flex; justify-content: space-between; gap: var(--step-3); }
 .equation span { color: var(--muted); }
 .equation .total { border-top: 1px solid var(--border); padding-top: var(--step-2); }
 .equation .total b { color: var(--accent); }
-.steps { margin: 0; padding-left: var(--step-5); display: grid; gap: var(--step-3); }
+.steps { margin: 0; padding-left: var(--step-5); display: grid; gap: 5px; }
 .steps li { padding-left: var(--step-1); }
-.steps b { display: block; font-weight: 500; }
-.cost { color: var(--muted); font-size: 12px; font-family: var(--font-num); }
-.note { margin-top: var(--step-3); padding: var(--step-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-2); color: var(--muted); font-size: 13px; }
+.steps b { display: block; font-weight: 500; font-size: 13px; line-height: 1.35; }
+.cost { color: var(--muted); font-size: 11px; font-family: var(--font-num); }
+.note { margin-top: 8px; padding: 6px var(--step-2); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-2); color: var(--muted); font-size: 12px; }
 
 @media (max-width: 900px) {
   .shell { padding: var(--step-4); }
