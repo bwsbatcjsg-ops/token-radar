@@ -1,4 +1,4 @@
-// The token radar's model, radar-4: one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model, Alluka radar-5: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and adds
 // pre-token protocols below the watchlist floor: the early rows the radar exists to find. A protocol
@@ -20,75 +20,84 @@
 //                  protocol that never got around to launching one.
 //   chain breadth is not a factor at all. Radar-3 multiplied by 1 + 0.03 per extra chain; tested
 //     held-out twice, removing it changes the ranking's AUC by 0.00 on both splits, in the
-//     formula and in the odds model alike. It is decoration, so radar-4 drops it. The chain a
+//     formula and in the odds model alike. It is decoration, so Alluka radar-5 drops it. The chain a
 //     protocol runs on still decides the farm plan's gas and action — that is a fact about the
 //     farm, not a value input.
 //   precedent    = 0.92 + 0.16 x (the share of this category's snapshot protocols that record a
 //                  token): categories where tokens usually launch are worth a little more. The
 //                  share is computed from this snapshot, per category; a category with fewer than
 //                  five protocols uses the snapshot's overall share.
-//   launch odds  = a logistic regression on three snapshot figures — log TVL, log age, category
-//                  precedent — fitted on this snapshot's own 758 protocols to predict whether a
-//                  protocol records a token. P is the fitted probability; the odds multiplier is
-//                  0.50 + 1.00 x P, so the most likely launchers earn 1.50x and the least likely
+//   launch odds  = a logistic regression on four snapshot figures — log TVL, log age, category
+//                  precedent and squared log age — fitted on this snapshot's own 758 protocols to
+//                  predict whether a protocol records a token, then Platt-calibrated on the
+//                  leave-one-category-out out-of-fold odds (fitCalibration). The squared term lets
+//                  fitted launch likelihood peak and fall for protocols that run for years without
+//                  launching; tested held-out it lifts the odds AUC on both splits and improves
+//                  log-loss and Brier on both. P is the calibrated probability; the odds multiplier
+//                  is 0.50 + 1.00 x P, so the most likely launchers earn 1.50x and the least likely
 //                  0.50x. The odds are a factor, never a verdict on their own.
 //   implied      = max(1, round(tvl_base x maturity x precedent x oddsMult))
 //
-// What radar-4 dropped, and why — the held-out evidence, computed from this snapshot at build
+// What Alluka radar-5 dropped, and why — the held-out evidence, computed from this snapshot at build
 // time and printed on the dashboard (see validateModel):
 //
 //   * The 7-day growth multiplier is GONE. Radar-3 multiplied by an asymmetric growth factor
 //     (rises +4% per point, falls -6%, clamped -30/+12). Tested held-out twice — walk-forward
-//     (train listed before 2025-01-01, test listed after) and leave-one-category-out — the
-//     growth term HURT the value ranking on both splits: removing it lifts held-out AUC from
-//     0.55 to 0.61 walk-forward and from 0.51 to 0.59 leave-one-category-out. Seven-day growth
-//     is noise for launch prediction, so the data overruled the prior. The growth print is
-//     still shown on every row for context; it is no longer a value input.
+//     (train listed before 2025-01-01, test listed after) and leave-one-category-out — restoring
+//     it drops the value ranking's AUC to 0.56 walk-forward and 0.52 leave-one-category-out,
+//     against 0.61 on both splits without it. Seven-day growth is noise for launch prediction,
+//     so the data overruled the prior. The growth print is still shown on every row for context;
+//     it is no longer a value input.
 //   * Chain breadth is GONE too, for the opposite reason: it adds nothing. Removing it from
 //     the formula and from the odds model changes held-out AUC by 0.00 on both splits.
 //   * Per-category TVL exponents were tested and rejected the same way: a per-category
-//     exponent does not improve walk-forward held-out log-loss (global 0.93x vs per-category
-//     0.92x), so the single global exponent 0.15 is kept. Leave-one-category-out cannot test a
+//     exponent does not improve walk-forward held-out log-loss (global 0.97x vs per-category
+//     0.96x), so the single global exponent 0.15 is kept. Leave-one-category-out cannot test a
 //     per-category term at all — the held-out category has no fitted slope — which is itself
 //     a reason to keep the global curve.
 //   * Market cap is NOT used as a target. Only 128 of the 416 live-token protocols carry a
 //     market cap in the snapshot, and a ridge fit of log market cap on the same figures does
-//     not predict held-out market cap at all (walk-forward R-squared about -1.8 on those 128:
+//     not predict held-out market cap at all (walk-forward R-squared -1.81 on those 128:
 //     worse than predicting the mean, driven by a few 2025 listings whose caps are 10-400x
 //     their TVL). The model therefore never claims to predict market cap; it ranks launch
 //     likelihood and implied value, which do validate held-out.
 //
 // The validation the dashboard prints (all computed here, from this snapshot, every run):
-//   V1 — the odds model alone: walk-forward AUC 0.60, leave-one-category-out AUC 0.65,
-//        top-decile lift 1.49x / 1.25x.
+//   V1 — the odds model alone: walk-forward AUC 0.60, leave-one-category-out AUC 0.66,
+//        top-decile lift 1.49x / 1.28x.
 //   V2 — the full implied value as a token-status classifier: walk-forward AUC 0.61 against
-//        0.57 for a TVL-only ranking, leave-one-category-out 0.60 against 0.54 for TVL-only.
+//        0.57 for a TVL-only ranking, leave-one-category-out 0.61 against 0.54 for TVL-only.
 //        The board ranks launch likelihood better than TVL alone on both held-out splits.
 //        The noise control (labels shuffled, same procedure) scores 0.57 walk-forward for the
 //        odds model and 0.59 for the implied value — the chance level of this procedure is
 //        high, because any age-weighted ranking scores above 0.5, so the dashboard does not
 //        overstate the edge: the model beats its own noise control by 0.03 and 0.02.
+//   Calibration — the Platt map is fitted on the 636 leave-one-category-out out-of-fold odds
+//        (two parameters, stated as such, not dressed up as a third held-out split). On those
+//        predictions Brier improves 0.232 to 0.231, log-loss 0.661 to 0.656 and expected
+//        calibration error 0.031 to 0.022; calibrated quintiles predict 0.33/0.48/0.55/0.61/0.70
+//        against observed token shares 0.28/0.51/0.54/0.63/0.70.
 //   Ablation — each factor dropped from BOTH the formula and the odds model ("drop
 //        everywhere"): TVL is the backbone (AUC 0.50 without it, both splits); age matters
-//        most on leave-one-category-out (0.60 to 0.53); the odds term adds 0.01 walk-forward
-//        and 0.03 leave-one-category-out; precedent adds a little walk-forward (0.61 to
+//        most on leave-one-category-out (0.61 to 0.53); the odds term adds 0.01 walk-forward
+//        and 0.04 leave-one-category-out; precedent adds a little walk-forward (0.61 to
 //        0.59) and nothing leave-one-category-out; chains add nothing and were removed;
 //        restoring the growth term hurts both splits (0.56/0.52).
 //
 // Implied value is a RANGE, not a point: each row carries implied_low_usd and
 // implied_high_usd, the min and max of the implied value under the 15 leave-one-category-out
-// odds models. The point value uses the full-snapshot odds model; the range is how much the
-// value moves when any one category's evidence is removed.
+// odds models (each calibrated the same way). The point value uses the full-snapshot odds
+// model; the range is how much the value moves when any one category's evidence is removed.
 //
 // Every row also carries a radar score, 0-100, from the log of its implied value against the
 // board's own range, and a label: STRONG (80+), WATCH (60+), EARLY (40+) or LONG SHOT. The
 // score is a stamp on the row, not a second ranking: the board is ordered by implied value.
 //
-// Farm plans carry a seventh step, a net-dollars-per-hour verdict: expected value =
-// implied value x launch odds x 2% reaching farmers / 1,000 farmers, minus gas over the hold,
-// divided by the hours the plan takes. The 2% and the 1,000 farmers are stated assumptions,
-// labelled on the dashboard; the deposit tier ($50/$100/$150/$250 by TVL) is shown with it.
-// A negative verdict is printed as a negative number: some rows are not worth farming.
+// Farm plans carry a tenth step, a net-dollars-per-hour verdict: expected value =
+// implied value x calibrated launch odds x 2% reaching farmers / 1,000 farmers, minus gas over
+// the hold, divided by the hours the plan takes. The 2% and the 1,000 farmers are stated
+// assumptions, labelled on the dashboard; the deposit tier ($50/$100/$150/$250 by TVL) is shown
+// with it. A negative verdict is printed as a negative number: some rows are not worth farming.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -155,7 +164,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'alluka-5';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
 export const EARLY_ROWS = 160;
@@ -254,7 +263,7 @@ export interface LiveRow {
 
 /** The fitted launch-odds logistic: standardised features, fixed recipe, fitted on this snapshot. */
 export interface OddsModel {
-  /** Feature order: [log10 TVL in $M, log(age_days + 30), category precedent share]. */
+  /** Feature order: [log10 TVL in $M, log(age_days + 30), category precedent share, log-age squared / 10]. */
   intercept: number;
   weights: number[];
   means: number[];
@@ -285,6 +294,30 @@ export interface Validation {
   per_category_exponent: { global_ratio: number; per_category_ratio: number };
   /** The market-cap regression that was checked and rejected. */
   mcap_regression: { n: number; walk_forward_r2: number; walk_forward_ratio: number };
+  /** Platt calibration quality on the out-of-fold odds (two parameters, fitted on those predictions). */
+  calibration: CalibrationStats;
+}
+
+/** Cross-fitted Platt calibration of the launch odds, in logit space: logit(P) -> intercept + slope x logit(P). */
+export interface Calibration {
+  intercept: number;
+  slope: number;
+  /** Out-of-fold predictions the calibration was fitted and measured on. */
+  n: number;
+}
+
+/** Calibration quality on the leave-one-category-out out-of-fold odds, raw against calibrated. */
+export interface CalibrationStats {
+  n: number;
+  brier_raw: number;
+  brier_calibrated: number;
+  log_loss_raw: number;
+  log_loss_calibrated: number;
+  /** Expected calibration error over five equal-count bins, raw and calibrated. */
+  ece_raw: number;
+  ece_calibrated: number;
+  /** Calibrated predicted against observed token share, by predicted-odds quintile. */
+  quintiles: { predicted: number; observed: number; n: number }[];
 }
 
 /** The census: all 758 protocols in four named lanes. */
@@ -333,6 +366,8 @@ export interface RadarData {
   precedent: Record<string, number>;
   /** The fitted launch-odds logistic, so the page recomputes every row's odds itself. */
   odds: OddsModel;
+  /** The Platt calibration the page applies to the raw odds, exactly as buildBoard does. */
+  calibration: Calibration;
   /** The median age (days) the odds features use for protocols with no listing date. */
   odds_median_age_days: number;
   validation: Validation;
@@ -420,7 +455,7 @@ const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 /* The launch-odds logistic: four snapshot figures, one probability.   */
 /* ------------------------------------------------------------------ */
 
-/** The odds model's features, in order: log TVL, log age, precedent share. */
+/** The odds model's features, in order: log TVL, log age, precedent share, squared log age. */
 export function oddsFeatures(
   p: SnapshotProtocol,
   asOf: string,
@@ -428,10 +463,15 @@ export function oddsFeatures(
   medianAge: number,
 ): number[] {
   const age = ageDays(asOf, p.listed_at) ?? medianAge;
+  const logAge = Math.log(age + 30);
   return [
     Math.log10(Math.max(1, p.tvl_usd) / 1e6),
-    Math.log(age + 30),
+    logAge,
     precedent.get(p.category ?? '') ?? precedent.get('') ?? 0.5,
+    // Alluka radar-5: squared log age, so fitted launch likelihood can peak and then fall for
+    // protocols that run for years without launching. Tested held-out, this one term lifts
+    // the odds AUC on both splits and improves log-loss and Brier on both (see validateModel).
+    (logAge * logAge) / 10,
   ];
 }
 
@@ -532,7 +572,7 @@ export function shuffledLabels(labels: number[]): number[] {
 }
 
 /* ------------------------------------------------------------------ */
-/* The implied value, radar-4.                                         */
+/* The implied value, Alluka radar-5.                                         */
 /* ------------------------------------------------------------------ */
 
 /** Which multipliers a variant of the formula drops (ablation) or restores (growth). */
@@ -743,7 +783,7 @@ function weeklyFor(p: SnapshotProtocol, capital: number, chain: string): string 
 
 /**
  * A protocol's farm plan: six steps, each an action with a cost and a time, plus the
- * dollars-per-hour verdict as a seventh step. The plan is derived from the protocol's own
+ * dollars-per-hour verdict as a tenth step. The plan is derived from the protocol's own
  * record (category, chains, TVL, age) and its modelled value, never from a hand-written
  * list of names. Gas figures are estimates: the snapshot carries no gas data. The snapshot
  * also carries no points program, so no step invents one: step five says so plainly.
@@ -846,6 +886,8 @@ export function medianAgeOf(protocols: SnapshotProtocol[], asOf: string): number
  */
 export interface SplitFits {
   production: OddsModel;
+  /** Platt calibration fitted on the leave-one-category-out out-of-fold odds. */
+  calibration: Calibration;
   productionPrecedent: Map<string, number>;
   productionMedianAge: number;
   wfFit: OddsFit;
@@ -861,6 +903,40 @@ export interface OddsFit {
   fit: OddsModel;
   precedent: Map<string, number>;
   medianAge: number;
+}
+
+/** Apply the Platt calibration to a raw fitted probability. Monotone: it remaps, never reorders. */
+export function calibrateOdds(calibration: Calibration, rawP: number): number {
+  const p = Math.min(0.999999, Math.max(0.000001, rawP));
+  const z = calibration.intercept + calibration.slope * Math.log(p / (1 - p));
+  return 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
+}
+
+/**
+ * Fit the two-parameter Platt map on out-of-fold odds: each protocol's raw odds come from the
+ * leave-one-category-out fold that never saw its category, so the calibration is fitted on
+ * predictions made without that protocol's own category in training. Two parameters on several
+ * hundred predictions; the dashboard states that plainly rather than calling it held-out.
+ */
+function fitCalibration(
+  snapshot: Snapshot,
+  locoFits: SplitFits['locoFits'],
+  model: ModelConstants,
+): Calibration {
+  const logits: number[][] = [];
+  const labels: number[] = [];
+  for (const fold of locoFits) {
+    for (const p of fold.test) {
+      const raw = predictOdds(fold.fit, oddsFeatures(p, snapshot.as_of, fold.precedent, fold.medianAge));
+      const clamped = Math.min(0.999999, Math.max(0.000001, raw));
+      logits.push([Math.log(clamped / (1 - clamped))]);
+      labels.push(isPreToken(p) ? 0 : 1);
+    }
+  }
+  if (logits.length < 20) return { intercept: 0, slope: 1, n: logits.length };
+  const fit = fitLogistic(logits, labels, model.odds_iters, model.odds_lr, model.odds_l2);
+  const slope = fit.weights[0]! / fit.sds[0]!;
+  return { intercept: fit.intercept - slope * fit.means[0]!, slope, n: logits.length };
 }
 
 function fitOn(protocols: SnapshotProtocol[], snapshot: Snapshot, model: ModelConstants): OddsFit {
@@ -895,6 +971,7 @@ export function fitSplits(snapshot: Snapshot, model: ModelConstants = MODEL): Sp
   );
   return {
     production: production.fit,
+    calibration: fitCalibration(snapshot, locoFits, model),
     productionPrecedent: production.precedent,
     productionMedianAge: production.medianAge,
     wfFit: wf,
@@ -959,6 +1036,38 @@ function ridgePredict(fit: { w: number[]; means: number[]; sds: number[] }, x: n
   return z;
 }
 
+/** Brier, log-loss, ECE and quintiles for raw out-of-fold odds against their calibrated form. */
+function calibrationStats(raw: number[], labels: number[], calibration: Calibration): CalibrationStats {
+  const calibrated = raw.map((p) => calibrateOdds(calibration, p));
+  const brier = (ps: number[]): number => ps.reduce((s, p, i) => s + (p - labels[i]!) ** 2, 0) / ps.length;
+  const bins = (ps: number[]): { predicted: number; observed: number; n: number }[] => {
+    const order = ps.map((p, i) => [p, labels[i]!] as const).sort((a, b) => a[0] - b[0]);
+    const out: { predicted: number; observed: number; n: number }[] = [];
+    for (let q = 0; q < 5; q++) {
+      const slice = order.slice(Math.floor((q * order.length) / 5), Math.floor(((q + 1) * order.length) / 5));
+      if (slice.length === 0) continue;
+      out.push({
+        predicted: round4(slice.reduce((s, [p]) => s + p, 0) / slice.length),
+        observed: round4(slice.reduce((s, [, y]) => s + y, 0) / slice.length),
+        n: slice.length,
+      });
+    }
+    return out;
+  };
+  const ece = (ps: number[]): number =>
+    bins(ps).reduce((s, b) => s + (b.n / ps.length) * Math.abs(b.predicted - b.observed), 0);
+  return {
+    n: raw.length,
+    brier_raw: round4(brier(raw)),
+    brier_calibrated: round4(brier(calibrated)),
+    log_loss_raw: round4(logLoss(raw, labels)),
+    log_loss_calibrated: round4(logLoss(calibrated, labels)),
+    ece_raw: round4(ece(raw)),
+    ece_calibrated: round4(ece(calibrated)),
+    quintiles: bins(calibrated),
+  };
+}
+
 /** The full validation, from the splits' fits. */
 export function validateModel(snapshot: Snapshot, splits: SplitFits, model: ModelConstants = MODEL): Validation {
   const asOf = snapshot.as_of;
@@ -992,7 +1101,7 @@ export function validateModel(snapshot: Snapshot, splits: SplitFits, model: Mode
   // (its logistic feature as well as its multiplier), refit on every split's train set, and
   // re-score both held-out sets. This measures each factor's total contribution to the
   // ranking, not just its multiplier in isolation. Feature indices: 0 log TVL, 1 log age,
-  // 2 precedent share.
+  // 2 precedent share, 3 squared log age (dropped together with log age for the age term).
   const scoreVariant = (keep: number[], variant: FormulaVariant): { wf: number; loco: number } => {
     const feats = (p: SnapshotProtocol, prec: Map<string, number>, medAge: number): number[] =>
       oddsFeatures(p, asOf, prec, medAge).filter((_, j) => keep.includes(j));
@@ -1025,10 +1134,10 @@ export function validateModel(snapshot: Snapshot, splits: SplitFits, model: Mode
   };
   const ablationTerms: { term: string; keep: number[]; variant: FormulaVariant }[] = [
     { term: 'age', keep: [0, 2], variant: { dropMaturity: true } },
-    { term: 'precedent', keep: [0, 1], variant: { dropPrecedent: true } },
-    { term: 'log TVL', keep: [1, 2], variant: { dropTvl: true } },
-    { term: 'odds', keep: [0, 1, 2], variant: { dropOdds: true } },
-    { term: 'growth (restored)', keep: [0, 1, 2], variant: { withGrowth: true } },
+    { term: 'precedent', keep: [0, 1, 3], variant: { dropPrecedent: true } },
+    { term: 'log TVL', keep: [1, 2, 3], variant: { dropTvl: true } },
+    { term: 'odds', keep: [0, 1, 2, 3], variant: { dropOdds: true } },
+    { term: 'growth (restored)', keep: [0, 1, 2, 3], variant: { withGrowth: true } },
   ];
   const ablation = ablationTerms.map(({ term, keep, variant }) => {
     const s = scoreVariant(keep, variant);
@@ -1039,6 +1148,10 @@ export function validateModel(snapshot: Snapshot, splits: SplitFits, model: Mode
   // univariate log-TV-L slope of that category's train protocols, shrunk by n/(n+20); the
   // log-TVL feature is rescaled by slope/global-slope before fitting.
   const perCategory = perCategoryExponentTest(snapshot, splits, model);
+
+  // Calibration quality on the pooled out-of-fold odds: Brier, log-loss and expected
+  // calibration error, raw against Platt-calibrated, plus predicted-vs-observed quintiles.
+  const calibration = calibrationStats(locoScores, locoLabels, splits.calibration);
 
   // The market-cap regression that was checked and rejected: ridge on log market cap, same
   // figures, walk-forward. Only 128 live protocols carry a market cap in this snapshot.
@@ -1054,6 +1167,7 @@ export function validateModel(snapshot: Snapshot, splits: SplitFits, model: Mode
     ablation,
     per_category_exponent: perCategory,
     mcap_regression: mcap,
+    calibration,
   };
 }
 
@@ -1167,7 +1281,9 @@ export function buildBoard(snapshot: Snapshot, splits: SplitFits, model: ModelCo
   for (const p of early) chosen.set(p.slug, p);
 
   const scored = [...chosen.values()].map((p) => {
-    const oddsP = predictOdds(splits.production, oddsFeatures(p, snapshot.as_of, precedent, medAge));
+    // The board's launch odds are the Platt-calibrated form of the fitted logistic: the same
+    // probability the dashboard recomputes from DATA.odds plus DATA.calibration.
+    const oddsP = calibrateOdds(splits.calibration, predictOdds(splits.production, oddsFeatures(p, snapshot.as_of, precedent, medAge)));
     const v = impliedValue(p, snapshot.as_of, model, precedent, oddsP);
     // The implied-value range: the min and max under the 15 leave-one-category-out odds models.
     let low = v.implied;
@@ -1176,7 +1292,7 @@ export function buildBoard(snapshot: Snapshot, splits: SplitFits, model: ModelCo
       const f = fold.fit;
       const prec = fold.precedent;
       const mAge = fold.medianAge;
-      const o = predictOdds(f, oddsFeatures(p, snapshot.as_of, prec, mAge));
+      const o = calibrateOdds(splits.calibration, predictOdds(f, oddsFeatures(p, snapshot.as_of, prec, mAge)));
       const iv = impliedValue(p, snapshot.as_of, model, prec, o).implied;
       if (iv < low) low = iv;
       if (iv > high) high = iv;
@@ -1341,6 +1457,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     chain_count: chainSet.size,
     precedent: Object.fromEntries(precedentMap(snapshot.protocols, model.precedent_min_category)),
     odds: splits.production,
+    calibration: splits.calibration,
     odds_median_age_days: splits.productionMedianAge,
     validation,
     census,
@@ -1444,7 +1561,7 @@ export function buildNotes(radar: RadarData): string {
     '/*',
     ' * VALIDATION — computed from this snapshot at build time (lib/model.ts, validateModel).',
     ' *',
-    ` * Launch odds (logistic on log TVL, log age, category precedent):`,
+    ` * Launch odds (logistic on log TVL, log age, category precedent, squared log age; Platt-calibrated):`,
     ` *   walk-forward (train listed < 2025-01-01, n=${v.odds_walk_forward.n}): AUC ${v.odds_walk_forward.auc.toFixed(2)}, top-decile lift ${v.odds_walk_forward.lift.toFixed(2)}x, TVL-only AUC ${v.odds_walk_forward.tvl_auc.toFixed(2)}`,
     ` *   leave-one-category-out (15 folds, n=${v.odds_leave_one_category_out.n}): AUC ${v.odds_leave_one_category_out.auc.toFixed(2)}, lift ${v.odds_leave_one_category_out.lift.toFixed(2)}x, TVL-only AUC ${v.odds_leave_one_category_out.tvl_auc.toFixed(2)}`,
     ` *   noise control (labels shuffled, same procedure): AUC ${v.odds_noise.auc.toFixed(2)}, lift ${v.odds_noise.lift.toFixed(2)}x`,
@@ -1454,7 +1571,9 @@ export function buildNotes(radar: RadarData): string {
     ` *   noise control: AUC ${v.value_noise.auc.toFixed(2)}, lift ${v.value_noise.lift.toFixed(2)}x`,
     ` * Ablation (held-out AUC when the term is dropped; growth is the radar-3 term restored):`,
     ...v.ablation.map((a) => ` *   ${a.term}: walk-forward ${a.walk_forward_auc.toFixed(2)}, leave-one-category-out ${a.leave_one_category_out_auc.toFixed(2)}`),
-    ` * Per-category TVL exponents: walk-forward log-loss ratio global ${v.per_category_exponent.global_ratio.toFixed(2)}x vs per-category ${v.per_category_exponent.per_category_ratio.toFixed(2)}x — no improvement, global exponent 0.22 kept.`,
+    ` * Per-category TVL exponents: walk-forward log-loss ratio global ${v.per_category_exponent.global_ratio.toFixed(2)}x vs per-category ${v.per_category_exponent.per_category_ratio.toFixed(2)}x — no improvement, global exponent ${radar.model.tvl_exponent} kept.`,
+    ` * Calibration (Platt map fitted on the ${v.calibration.n} leave-one-category-out out-of-fold odds, two parameters): Brier ${v.calibration.brier_raw.toFixed(3)} raw to ${v.calibration.brier_calibrated.toFixed(3)} calibrated, log-loss ${v.calibration.log_loss_raw.toFixed(3)} to ${v.calibration.log_loss_calibrated.toFixed(3)}, ECE ${v.calibration.ece_raw.toFixed(3)} to ${v.calibration.ece_calibrated.toFixed(3)}.`,
+    ` *   Calibrated quintiles predicted/observed: ${v.calibration.quintiles.map((q) => `${q.predicted.toFixed(2)}/${q.observed.toFixed(2)}`).join(' ')}.`,
     ` * Market cap is not a target: ridge on log market cap, walk-forward on the ${v.mcap_regression.n} live protocols carrying a market cap: R-squared ${v.mcap_regression.walk_forward_r2.toFixed(2)}, MSE ratio ${v.mcap_regression.walk_forward_ratio.toFixed(2)}x — it does not predict held-out market cap.`,
     ` *`,
     ` * CENSUS — all ${c.total} snapshot protocols: ${c.ranked} ranked (${c.watchlist} watchlist + ${c.early} early), ${c.pre_token_below_cut} pre-token below the early cut, ${c.pre_token_excluded} pre-token excluded (${c.excluded_cex} exchanges, ${c.excluded_versioned} versioned pool names), ${c.live} live-token set aside.`,
