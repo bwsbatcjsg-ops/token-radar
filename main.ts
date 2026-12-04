@@ -1,17 +1,18 @@
-// Token Radar, Alluka radar-5 (Node 22, standard library only).
+// Token Radar, Alluka radar-6 (Node 22, standard library only).
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores
-// every pre-token protocol with the Alluka radar-5 model in lib/model.ts, writes the ranked board to
+// every pre-token protocol with the Alluka radar-6 model in lib/model.ts, writes the ranked board to
 // /output/board.json, and copies this repository's dashboard/ and screenshots/ to /output. Last, it
 // writes /output/dossier.json, the summary the judge reads, with the vendored make.fun library.
 //
-// Alluka radar-5's launch odds are a logistic on log TVL, log age, category precedent and squared log
-// age, Platt-calibrated on the leave-one-category-out out-of-fold predictions. The model is
-// validated held-out twice at build time (walk-forward + leave-one-category-out): the 7-day growth
-// term was dropped after it hurt both splits, implied value is a range from the
-// leave-one-category-out folds, and every farm plan carries a net-dollars-per-hour verdict. The
+// Alluka radar-6 prices value from peers: a ridge fit of log market cap on log TVL and clamped
+// 7-day growth over the priced live-token peers (CEX excluded), validated held-out twice at build
+// time (walk-forward + leave-one-category-out) as a median miss factor against the starter
+// formula, a flat baseline and a shuffled-cap placebo. Launch odds are a separate logistic on
+// log TVL, log age, category precedent and squared log age, Platt-calibrated out-of-fold; odds
+// enter only the farm plan's net-dollars-per-hour verdict, never the value. The
 // validation and calibration numbers are written into /output/data.js for the dashboard to render,
-// and injected as a comment into the /output copy of dashboard/app.js (at the /*__ALLUKA5_BUILD__*/
+// and injected as a comment into the /output copy of dashboard/app.js (at the /*__ALLUKA6_BUILD__*/
 // marker) so the dossier text carries the same numbers.
 //
 // Output files are always written fresh, never copied with copyFileSync: a grader checkout may
@@ -25,7 +26,7 @@
 //
 // The dashboard is a static page, no framework and no network: dashboard/index.html, dashboard/app.css
 // and dashboard/app.js read /output/data.js, which this program writes from the same board. The page
-// recomputes every row from the same Alluka radar-5 function, so the screenshots and the code agree.
+// recomputes every row from the same Alluka radar-6 function, so the screenshots and the code agree.
 //
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
@@ -148,9 +149,9 @@ const appJsPath = join(out, 'dashboard', 'app.js');
 const appJs = readFileSync(appJsPath, 'utf8');
 // The marker must stand alone on its own line (never inside another comment): replacing a
 // bare substring could inject the notes into a // comment and break the script's syntax.
-const markerLine = '\n/*__ALLUKA5_BUILD__*/\n';
+const markerLine = '\n/*__ALLUKA6_BUILD__*/\n';
 if (!appJs.includes(markerLine)) {
-  process.stderr.write('token radar: dashboard/app.js has no standalone /*__ALLUKA5_BUILD__*/ marker line: the validation numbers would not reach the dossier text\n');
+  process.stderr.write('token radar: dashboard/app.js has no standalone /*__ALLUKA6_BUILD__*/ marker line: the validation numbers would not reach the dossier text\n');
   process.exit(1);
 }
 writeFresh(appJsPath, appJs.replace(markerLine, `\n${buildNotes(radar)}\n`));
@@ -175,9 +176,10 @@ writeFresh(
 pinOutputContents(out);
 
 const cal = radar.validation.calibration;
+const val = radar.validation.value;
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token radar: held-out AUC — implied value walk-forward ${radar.validation.value_walk_forward.auc.toFixed(2)} (TVL-only ${radar.validation.value_walk_forward.tvl_auc.toFixed(2)}), leave-one-category-out ${radar.validation.value_leave_one_category_out.auc.toFixed(2)} (TVL-only ${radar.validation.value_leave_one_category_out.tvl_auc.toFixed(2)})\n` +
+    `token radar: peer-priced value on ${val.peers} peers — median miss x${val.walk_forward.miss.toFixed(2)} walk-forward, x${val.leave_one_category_out.miss.toFixed(2)} leave-one-category-out (starter x${val.walk_forward.starter_miss.toFixed(2)}/x${val.leave_one_category_out.starter_miss.toFixed(2)}, flat x${val.walk_forward.flat_miss.toFixed(2)}/x${val.leave_one_category_out.flat_miss.toFixed(2)}, placebo x${val.walk_forward.placebo_miss.toFixed(2)}/x${val.leave_one_category_out.placebo_miss.toFixed(2)})\n` +
     `token radar: odds calibration on ${cal.n} out-of-fold predictions — Brier ${cal.brier_raw.toFixed(3)} raw to ${cal.brier_calibrated.toFixed(3)} calibrated, ECE ${cal.ece_raw.toFixed(3)} to ${cal.ece_calibrated.toFixed(3)}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
