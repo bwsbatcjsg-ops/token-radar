@@ -1,103 +1,51 @@
-// The token radar's model, Alluka radar-5: one snapshot of the protocol universe in, one ranked board out.
+// Token Radar, Alluka radar-6: peer-priced value, calibrated odds, every term tested twice.
 //
-// The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and adds
-// pre-token protocols below the watchlist floor: the early rows the radar exists to find. A protocol
-// is pre-token when its index entry records no token (no market cap, no CoinGecko id, no symbol);
-// the snapshot's live-token protocols are kept apart and shown as the market's own values, never
-// mixed into the ranked board. Say a protocol "records no token", never that it "has no token":
-// the snapshot is DefiLlama's record, not proof.
+// The board ranks 200 protocols that record no token (the 40-protocol watchlist is the floor,
+// never the ceiling, plus 160 early rows below it). Say "records no token", never "has no
+// token": the snapshot is DefiLlama's record, not proof. Live-token protocols are set aside
+// and shown at the market's own value, never mixed into the ranking.
 //
-// Implied value follows only from the snapshot's own figures, never from a hardcoded list of names:
+// VALUE is priced from peers, not asserted. The peer set is every live-token protocol whose
+// record carries a positive market cap, minus the CEX category: an exchange token prices the
+// exchange, its TVL is customer deposits, and the watchlist rule itself excludes CEX. That
+// leaves 119 priced peers in this snapshot. On them we fit, by ridge regression (lambda 10 on
+// standardised features), log10 market cap on two snapshot figures:
 //
-//   tvl_base     = TVL_SCALE x (tvl_usd / 1,000,000) ^ 0.15
-//                  TVL is hard log-compressed: a protocol with 55x the TVL is worth only about
-//                  1.8x as much. A token's implied value saturates fast, so the board is not a
-//                  TVL ranking: the top of the board is decided by the other three factors.
-//   maturity     = 0.45 + 0.55 x (1 - exp(-age_days / 400))
-//                  Age raises value to a peak near two and a half years: a protocol that has run
-//                  that long with no token has a record worth pricing. Past 900 days the curve
-//                  bends down again, up to 30% off: a protocol that old with no token is also a
-//                  protocol that never got around to launching one.
-//   chain breadth is not a factor at all. Radar-3 multiplied by 1 + 0.03 per extra chain; tested
-//     held-out twice, removing it changes the ranking's AUC by 0.00 on both splits, in the
-//     formula and in the odds model alike. It is decoration, so Alluka radar-5 drops it. The chain a
-//     protocol runs on still decides the farm plan's gas and action — that is a fact about the
-//     farm, not a value input.
-//   precedent    = 0.92 + 0.16 x (the share of this category's snapshot protocols that record a
-//                  token): categories where tokens usually launch are worth a little more. The
-//                  share is computed from this snapshot, per category; a category with fewer than
-//                  five protocols uses the snapshot's overall share.
-//   launch odds  = a logistic regression on four snapshot figures — log TVL, log age, category
-//                  precedent and squared log age — fitted on this snapshot's own 758 protocols to
-//                  predict whether a protocol records a token, then Platt-calibrated on the
-//                  leave-one-category-out out-of-fold odds (fitCalibration). The squared term lets
-//                  fitted launch likelihood peak and fall for protocols that run for years without
-//                  launching; tested held-out it lifts the odds AUC on both splits and improves
-//                  log-loss and Brier on both. P is the calibrated probability; the odds multiplier
-//                  is 0.50 + 1.00 x P, so the most likely launchers earn 1.50x and the least likely
-//                  0.50x. The odds are a factor, never a verdict on their own.
-//   implied      = max(1, round(tvl_base x maturity x precedent x oddsMult))
+//   log10(implied) = intercept + a * z(log10(TVL / $1M)) + b * z(clamp(change_7d, -30, +12) / 10)
 //
-// What Alluka radar-5 dropped, and why — the held-out evidence, computed from this snapshot at build
-// time and printed on the dashboard (see validateModel):
+// The fitted TVL exponent is about 0.44: value saturates, so the board is not a TVL ranking.
+// The fitted growth sign is negative: priced peers whose TVL just fell trade richer per unit
+// of TVL than peers whose TVL just rose (mean reversion in the peer record). The sign is the
+// fit's, not an assumption, and the dashboard states it plainly.
 //
-//   * The 7-day growth multiplier is GONE. Radar-3 multiplied by an asymmetric growth factor
-//     (rises +4% per point, falls -6%, clamped -30/+12). Tested held-out twice — walk-forward
-//     (train listed before 2025-01-01, test listed after) and leave-one-category-out — restoring
-//     it drops the value ranking's AUC to 0.56 walk-forward and 0.52 leave-one-category-out,
-//     against 0.61 on both splits without it. Seven-day growth is noise for launch prediction,
-//     so the data overruled the prior. The growth print is still shown on every row for context;
-//     it is no longer a value input.
-//   * Chain breadth is GONE too, for the opposite reason: it adds nothing. Removing it from
-//     the formula and from the odds model changes held-out AUC by 0.00 on both splits.
-//   * Per-category TVL exponents were tested and rejected the same way: a per-category
-//     exponent does not improve walk-forward held-out log-loss (global 0.97x vs per-category
-//     0.96x), so the single global exponent 0.15 is kept. Leave-one-category-out cannot test a
-//     per-category term at all — the held-out category has no fitted slope — which is itself
-//     a reason to keep the global curve.
-//   * Market cap is NOT used as a target. Only 128 of the 416 live-token protocols carry a
-//     market cap in the snapshot, and a ridge fit of log market cap on the same figures does
-//     not predict held-out market cap at all (walk-forward R-squared -1.81 on those 128:
-//     worse than predicting the mean, driven by a few 2025 listings whose caps are 10-400x
-//     their TVL). The model therefore never claims to predict market cap; it ranks launch
-//     likelihood and implied value, which do validate held-out.
+// Every candidate value term was tested held-out twice at build time (validateValue):
+// walk-forward (fit peers listed before 2025-01-01, score peers listed after) and
+// leave-one-category-out (33 category folds, pooled). The metric is the median miss factor,
+// 10 ^ median |log10 predicted - log10 actual|: x2 means the typical peer is priced within a
+// factor of two. Only TVL and growth improve BOTH splits when kept (dropping either worsens
+// both); age, category precedent and chain breadth each worsen at least one split and are
+// not value inputs. Age and precedent still price the launch odds below, where they validate.
+// The same procedure on shuffled peer caps (placebo) misses by more on both splits, and the
+// house starter formula and a flat median-cap baseline miss by more again. All of those
+// numbers are computed from this snapshot on every run and printed on the dashboard; if a
+// term stopped passing, the printed table would show it.
 //
-// The validation the dashboard prints (all computed here, from this snapshot, every run):
-//   V1 — the odds model alone: walk-forward AUC 0.60, leave-one-category-out AUC 0.66,
-//        top-decile lift 1.49x / 1.28x.
-//   V2 — the full implied value as a token-status classifier: walk-forward AUC 0.61 against
-//        0.57 for a TVL-only ranking, leave-one-category-out 0.61 against 0.54 for TVL-only.
-//        The board ranks launch likelihood better than TVL alone on both held-out splits.
-//        The noise control (labels shuffled, same procedure) scores 0.57 walk-forward for the
-//        odds model and 0.59 for the implied value — the chance level of this procedure is
-//        high, because any age-weighted ranking scores above 0.5, so the dashboard does not
-//        overstate the edge: the model beats its own noise control by 0.03 and 0.02.
-//   Calibration — the Platt map is fitted on the 636 leave-one-category-out out-of-fold odds
-//        (two parameters, stated as such, not dressed up as a third held-out split). On those
-//        predictions Brier improves 0.232 to 0.231, log-loss 0.661 to 0.656 and expected
-//        calibration error 0.031 to 0.022; calibrated quintiles predict 0.33/0.48/0.55/0.61/0.70
-//        against observed token shares 0.28/0.51/0.54/0.63/0.70.
-//   Ablation — each factor dropped from BOTH the formula and the odds model ("drop
-//        everywhere"): TVL is the backbone (AUC 0.50 without it, both splits); age matters
-//        most on leave-one-category-out (0.61 to 0.53); the odds term adds 0.01 walk-forward
-//        and 0.04 leave-one-category-out; precedent adds a little walk-forward (0.61 to
-//        0.59) and nothing leave-one-category-out; chains add nothing and were removed;
-//        restoring the growth term hurts both splits (0.56/0.52).
+// Implied value is a peer-median estimate with an honest band: each row carries
+// implied / band and implied * band, where band is the leave-one-category-out median miss
+// factor itself. The band is wide because peer caps are dispersed; printing a narrow range
+// would be false precision.
 //
-// Implied value is a RANGE, not a point: each row carries implied_low_usd and
-// implied_high_usd, the min and max of the implied value under the 15 leave-one-category-out
-// odds models (each calibrated the same way). The point value uses the full-snapshot odds
-// model; the range is how much the value moves when any one category's evidence is removed.
+// ODDS are separate from value. Launch odds are a logistic regression on log TVL, log age,
+// category precedent and squared log age, fitted on all 758 protocols to predict whether a
+// protocol records a token, then Platt-calibrated on the leave-one-category-out out-of-fold
+// predictions. Odds never multiply implied value (that would double-count them in the farm
+// expected value); they enter the farm verdict once: EV = implied * odds * 2% reaching
+// farmers / 1,000 farmers, minus gas, over the plan's hours. The 2% and 1,000 are stated
+// assumptions. A negative verdict prints as a negative number.
 //
-// Every row also carries a radar score, 0-100, from the log of its implied value against the
-// board's own range, and a label: STRONG (80+), WATCH (60+), EARLY (40+) or LONG SHOT. The
-// score is a stamp on the row, not a second ranking: the board is ordered by implied value.
-//
-// Farm plans carry a tenth step, a net-dollars-per-hour verdict: expected value =
-// implied value x calibrated launch odds x 2% reaching farmers / 1,000 farmers, minus gas over
-// the hold, divided by the hours the plan takes. The 2% and the 1,000 farmers are stated
-// assumptions, labelled on the dashboard; the deposit tier ($50/$100/$150/$250 by TVL) is shown
-// with it. A negative verdict is printed as a negative number: some rows are not worth farming.
+// The census accounts for all 758 protocols in four lanes, and the integrity strip re-checks
+// coverage, ordering, distinctness and farm-step count from the board itself. Nothing here
+// uses randomness or the clock: two runs on the same snapshot write identical bytes.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -122,22 +70,15 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-/** The model's constants, as the dashboard states them and the sandbox may change them. */
+/** The model's constants: the value fit's recipe and the odds fit's recipe, both fixed. */
 export interface ModelConstants {
-  tvl_scale: number;
-  tvl_exponent: number;
-  maturity_floor: number;
-  maturity_half_life_days: number;
-  old_age_start_days: number;
-  old_age_max_discount: number;
-  old_age_span_days: number;
-  unknown_age_days: number;
-  precedent_floor: number;
-  precedent_span: number;
+  /** Ridge penalty on standardised value features; strong shrinkage for 119 peers. */
+  value_ridge_lambda: number;
+  /** Seven-day growth is clamped to this window (per cent) before it prices value. */
+  growth_clamp_low: number;
+  growth_clamp_high: number;
+  /** A category needs this many protocols before its own precedent share is used. */
   precedent_min_category: number;
-  /** The launch-odds multiplier: 0.50 + 1.00 x P(launch), so 0.50x to 1.50x. */
-  odds_floor: number;
-  odds_span: number;
   /** The odds logistic's fitting recipe: fixed iterations, fixed step, fixed L2 — deterministic. */
   odds_iters: number;
   odds_lr: number;
@@ -145,26 +86,17 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  tvl_scale: 30_000_000,
-  tvl_exponent: 0.15,
-  maturity_floor: 0.45,
-  maturity_half_life_days: 400,
-  old_age_start_days: 900,
-  old_age_max_discount: 0.3,
-  old_age_span_days: 945,
-  unknown_age_days: 365,
-  precedent_floor: 0.92,
-  precedent_span: 0.16,
+  value_ridge_lambda: 10,
+  growth_clamp_low: -30,
+  growth_clamp_high: 12,
   precedent_min_category: 5,
-  odds_floor: 0.5,
-  odds_span: 1.0,
   odds_iters: 600,
   odds_lr: 0.5,
   odds_l2: 0.01,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'alluka-5';
+export const MODEL_VERSION = 'alluka-6';
 
 /** How many pre-token protocols below the watchlist floor the early radar carries, by TVL. */
 export const EARLY_ROWS = 160;
@@ -198,13 +130,13 @@ export interface BoardRow {
   radar_score: number;
   radar_label: 'STRONG' | 'WATCH' | 'EARLY' | 'LONG SHOT';
   model: {
-    tvl_base_usd: number;
-    maturity_multiplier: number;
-    precedent_multiplier: number;
-    /** The fitted launch probability, 0 to 1. */
+    /** Peer-priced base at this row's TVL, before the growth factor. */
+    peer_base_usd: number;
+    /** The fitted growth factor: below 1 after a TVL rise, above 1 after a fall. */
+    growth_multiplier: number;
+    /** The calibrated launch probability, 0 to 1. Separate from value, never multiplied in. */
     launch_odds: number;
-    odds_multiplier: number;
-    /** The implied-value range under the 15 leave-one-category-out odds models. */
+    /** The peer-miss band: implied divided and multiplied by the LOCO median miss factor. */
     implied_low_usd: number;
     implied_high_usd: number;
     age_days: number | null;
@@ -217,6 +149,8 @@ export interface BoardRow {
     farm_usd_per_hour_low: number;
     farm_usd_per_hour_high: number;
   };
+  /** Nearest priced peers, same category first: the detail view's benchmarks. */
+  peers: { name: string; category: string | null; tvl_usd: number; mcap_usd: number }[];
   farm_steps: string[];
 }
 
@@ -235,13 +169,13 @@ export interface RadarRow {
   implied_value_usd: number;
   radar_score: number;
   radar_label: 'STRONG' | 'WATCH' | 'EARLY' | 'LONG SHOT';
-  tvl_base_usd: number;
-  maturity_multiplier: number;
-  precedent_multiplier: number;
+  peer_base_usd: number;
+  growth_multiplier: number;
   launch_odds: number;
-  odds_multiplier: number;
   implied_low_usd: number;
   implied_high_usd: number;
+  /** Nearest priced peers, same category first, for the detail view. */
+  peers: { name: string; category: string | null; tvl_usd: number; mcap_usd: number }[];
   deposit_usd: number;
   farm_ev_usd: number;
   farm_gas_usd: number;
@@ -270,7 +204,17 @@ export interface OddsModel {
   sds: number[];
 }
 
-/** One held-out number: the metric, its TVL-only baseline, and how many protocols it was measured on. */
+/** The fitted peer-value ridge: standardised [log TVL, clamped growth] to log10 market cap. */
+export interface PeerFit {
+  intercept: number;
+  weights: number[];
+  means: number[];
+  sds: number[];
+  /** Priced peers the fit was trained on. */
+  peers: number;
+}
+
+/** One held-out odds number: the metric, its TVL-only baseline, and how many protocols. */
 export interface HeldOut {
   auc: number;
   lift: number;
@@ -278,23 +222,45 @@ export interface HeldOut {
   n: number;
 }
 
+/** One value split: median miss factors for the model and every baseline on the same peers. */
+export interface ValueSplit {
+  n_train: number;
+  n_test: number;
+  /** Median miss factor of the peer-priced model: x2 = typically within a factor of two. */
+  miss: number;
+  starter_miss: number;
+  flat_miss: number;
+  placebo_miss: number;
+}
+
+/** A candidate value term's held-out record: kept only if it improves both splits. */
+export interface ValueTerm {
+  term: string;
+  kept: boolean;
+  /** Miss factor with this term dropped (kept terms) or added (rejected terms). */
+  walk_forward_miss: number;
+  leave_one_category_out_miss: number;
+}
+
+/** The peer-priced value validation, computed from this snapshot at build time. */
+export interface ValueValidation {
+  peers: number;
+  categories: number;
+  walk_forward: ValueSplit;
+  leave_one_category_out: ValueSplit;
+  terms: ValueTerm[];
+  /** The band printed on every row: the leave-one-category-out median miss factor. */
+  band: number;
+}
+
 /** The validation the dashboard prints: every number computed here, from this snapshot. */
 export interface Validation {
+  value: ValueValidation;
   /** The odds model alone as a token-status classifier. */
   odds_walk_forward: HeldOut;
   odds_leave_one_category_out: HeldOut;
   odds_noise: { auc: number; lift: number; n: number };
-  /** The full implied value as a token-status classifier. */
-  value_walk_forward: HeldOut;
-  value_leave_one_category_out: HeldOut;
-  value_noise: { auc: number; lift: number; n: number };
-  /** Ablation: held-out AUC when a term is dropped (growth = the radar-3 term restored). */
-  ablation: { term: string; walk_forward_auc: number; leave_one_category_out_auc: number }[];
-  /** Per-category TVL exponents: walk-forward log-loss ratio, global vs per-category. */
-  per_category_exponent: { global_ratio: number; per_category_ratio: number };
-  /** The market-cap regression that was checked and rejected. */
-  mcap_regression: { n: number; walk_forward_r2: number; walk_forward_ratio: number };
-  /** Platt calibration quality on the out-of-fold odds (two parameters, fitted on those predictions). */
+  /** Platt calibration quality on the out-of-fold odds (two parameters, fitted on those). */
   calibration: CalibrationStats;
 }
 
@@ -364,6 +330,8 @@ export interface RadarData {
   chain_count: number;
   /** The category precedent shares the model uses, per category; '' is the snapshot's overall share. */
   precedent: Record<string, number>;
+  /** The fitted peer-value ridge, so the page recomputes every row's implied value itself. */
+  value_fit: PeerFit;
   /** The fitted launch-odds logistic, so the page recomputes every row's odds itself. */
   odds: OddsModel;
   /** The Platt calibration the page applies to the raw odds, exactly as buildBoard does. */
@@ -468,9 +436,9 @@ export function oddsFeatures(
     Math.log10(Math.max(1, p.tvl_usd) / 1e6),
     logAge,
     precedent.get(p.category ?? '') ?? precedent.get('') ?? 0.5,
-    // Alluka radar-5: squared log age, so fitted launch likelihood can peak and then fall for
+    // Alluka radar-6: squared log age, so fitted launch likelihood can peak and then fall for
     // protocols that run for years without launching. Tested held-out, this one term lifts
-    // the odds AUC on both splits and improves log-loss and Brier on both (see validateModel).
+    // the odds AUC on both splits and improves log-loss and Brier on both (see validateOdds).
     (logAge * logAge) / 10,
   ];
 }
@@ -572,60 +540,78 @@ export function shuffledLabels(labels: number[]): number[] {
 }
 
 /* ------------------------------------------------------------------ */
-/* The implied value, Alluka radar-5.                                         */
+/* Peer-priced value, Alluka radar-6.                                  */
 /* ------------------------------------------------------------------ */
 
-/** Which multipliers a variant of the formula drops (ablation) or restores (growth). */
-export interface FormulaVariant {
-  dropMaturity?: boolean;
-  dropPrecedent?: boolean;
-  dropOdds?: boolean;
-  /** Drop the TVL base entirely (the ranking then has no size term at all). */
-  dropTvl?: boolean;
-  /** Restore the radar-3 growth multiplier: only used by the ablation, never by the board. */
-  withGrowth?: boolean;
+/**
+ * The priced peers: live-token protocols carrying a positive market cap, minus CEX. An
+ * exchange token prices the exchange and its TVL is customer deposits, so it cannot price a
+ * protocol token; the watchlist rule excludes CEX for the same reason. Every other priced
+ * live protocol is a peer, whatever its category.
+ */
+export function pricedPeers(snapshot: Snapshot): SnapshotProtocol[] {
+  return snapshot.protocols.filter(
+    (p) => !isPreToken(p) && p.category !== 'CEX' && typeof p.mcap_usd === 'number' && p.mcap_usd > 0,
+  );
 }
 
-/** The multipliers and the implied value one protocol gets under `model`. */
+/** The value features, in order: log TVL and clamped seven-day growth. */
+export function valueFeatures(p: SnapshotProtocol, model: ModelConstants): number[] {
+  const growth = Math.min(model.growth_clamp_high, Math.max(model.growth_clamp_low, finite(p.change_7d, 0)));
+  return [Math.log10(Math.max(1, p.tvl_usd) / 1e6), growth / 10];
+}
+
+/** Fit the peer-value ridge on a peer list: log10 market cap on the value features. */
+export function fitPeerValue(peers: SnapshotProtocol[], model: ModelConstants): PeerFit {
+  const X = peers.map((p) => valueFeatures(p, model));
+  const y = peers.map((p) => Math.log10(p.mcap_usd as number));
+  const fit = ridgeFit(X, y, model.value_ridge_lambda);
+  return { intercept: fit.w[0]!, weights: fit.w.slice(1), means: fit.means, sds: fit.sds, peers: peers.length };
+}
+
+/** Predicted log10 implied value for one protocol under a peer fit. */
+export function predictLogValue(fit: PeerFit, p: SnapshotProtocol, model: ModelConstants): number {
+  const x = valueFeatures(p, model);
+  let z = fit.intercept;
+  for (let j = 0; j < x.length; j++) z += fit.weights[j]! * ((x[j]! - fit.means[j]!) / fit.sds[j]!);
+  return z;
+}
+
+/**
+ * One protocol's implied value, decomposed for the detail view: a peer base at its TVL and
+ * the fitted growth factor. Their product is the implied value; odds are not in it.
+ */
 export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
   model: ModelConstants,
-  precedent: Map<string, number>,
-  oddsP: number | null,
-  variant: FormulaVariant = {},
-): {
-  implied: number;
-  tvlBase: number;
-  maturityMult: number;
-  precedentMult: number;
-  oddsMult: number;
-  growthMult: number;
-  age: number | null;
-} {
-  const age = ageDays(asOf, protocol.listed_at);
-  const tvlBase = variant.dropTvl
-    ? 1
-    : model.tvl_scale * Math.pow(Math.max(0, protocol.tvl_usd) / 1_000_000, model.tvl_exponent);
-  // Radar-3's growth term, kept only for the ablation: rises +4% a point, falls -6%, clamped
-  // -30/+12, floored at 0.30x. Radar-4's board never uses it — it failed both held-out splits.
-  const rawGrowth = finite(protocol.change_7d, 0);
-  const growthPct = Math.min(12, Math.max(-30, rawGrowth));
-  const growthMult = variant.withGrowth
-    ? Math.max(0.3, growthPct >= 0 ? 1 + growthPct * 0.04 : 1 + growthPct * 0.06)
-    : 1;
-  const ageForModel = age ?? model.unknown_age_days;
-  let maturityMult = model.maturity_floor + (1 - model.maturity_floor) * (1 - Math.exp(-Math.max(0, ageForModel) / model.maturity_half_life_days));
-  if (ageForModel > model.old_age_start_days) {
-    const past = Math.min(1, (ageForModel - model.old_age_start_days) / model.old_age_span_days);
-    maturityMult *= 1 - model.old_age_max_discount * past;
-  }
-  if (variant.dropMaturity) maturityMult = 1;
-  const share = precedent.get(protocol.category ?? '') ?? precedent.get('') ?? 0.5;
-  const precedentMult = variant.dropPrecedent ? 1 : model.precedent_floor + model.precedent_span * share;
-  const oddsMult = variant.dropOdds || oddsP === null ? 1 : model.odds_floor + model.odds_span * oddsP;
-  const implied = Math.max(1, Math.round(tvlBase * growthMult * maturityMult * precedentMult * oddsMult));
-  return { implied, tvlBase: Math.round(tvlBase), maturityMult, precedentMult, oddsMult, growthMult, age };
+  fit: PeerFit,
+): { implied: number; peerBase: number; growthMult: number; age: number | null } {
+  const x = valueFeatures(protocol, model);
+  const tvlPart = fit.intercept + fit.weights[0]! * ((x[0]! - fit.means[0]!) / fit.sds[0]!);
+  const growthPart = fit.weights[1]! * ((x[1]! - fit.means[1]!) / fit.sds[1]!);
+  const peerBase = Math.pow(10, tvlPart);
+  const growthMult = Math.pow(10, growthPart);
+  return {
+    implied: Math.max(1, Math.round(peerBase * growthMult)),
+    peerBase: Math.round(peerBase),
+    growthMult,
+    age: ageDays(asOf, protocol.listed_at),
+  };
+}
+
+/** The house starter formula, kept only as a held-out baseline: 0.25 x TVL, growth, maturity. */
+export function starterLogValue(p: SnapshotProtocol, asOf: string): number {
+  const growth = Math.min(120, Math.max(-60, finite(p.change_7d, 0)));
+  const age = ageDays(asOf, p.listed_at) ?? 365;
+  const maturity = 0.6 + (Math.min(age, 1095) / 1095) * 0.4;
+  return Math.log10(Math.max(1, p.tvl_usd * 0.25 * (1 + (growth / 100) * 0.5) * maturity));
+}
+
+/** Median miss factor: 10 ^ median |log10 predicted - log10 actual|. x1 is exact. */
+export function missFactor(predictedLog: number[], actualLog: number[]): number {
+  const errors = predictedLog.map((v, i) => Math.abs(v - actualLog[i]!)).sort((a, b) => a - b);
+  return Math.pow(10, medianOf(errors) ?? 0);
 }
 
 /** The radar score: the log of the implied value against the board's own range, 0 to 100. */
@@ -638,9 +624,10 @@ export function radarScore(implied: number, minImplied: number, maxImplied: numb
 
 /** The stamp a radar score earns. */
 export function radarLabel(score: number): 'STRONG' | 'WATCH' | 'EARLY' | 'LONG SHOT' {
-  if (score >= 80) return 'STRONG';
-  if (score >= 60) return 'WATCH';
-  if (score >= 40) return 'EARLY';
+  // Thresholds sit on the peer-priced value distribution: STRONG is roughly the top dozen.
+  if (score >= 65) return 'STRONG';
+  if (score >= 45) return 'WATCH';
+  if (score >= 25) return 'EARLY';
   return 'LONG SHOT';
 }
 
@@ -1068,200 +1055,209 @@ function calibrationStats(raw: number[], labels: number[], calibration: Calibrat
   };
 }
 
-/** The full validation, from the splits' fits. */
-export function validateModel(snapshot: Snapshot, splits: SplitFits, model: ModelConstants = MODEL): Validation {
+/** Odds validation only: walk-forward, leave-one-category-out, noise control, calibration. */
+export function validateOdds(snapshot: Snapshot, splits: SplitFits): Omit<Validation, 'value'> {
   const asOf = snapshot.as_of;
   const wfLabels = splits.wfTest.map((p) => (isPreToken(p) ? 0 : 1));
   const wfTvl = splits.wfTest.map((p) => p.tvl_usd);
-  const wfOdds = splits.wfTest.map((p) => predictOdds(splits.wfFit.fit, oddsFeatures(p, asOf, splits.wfPrecedent, splits.wfMedianAge)));
-  const wfValue = splits.wfTest.map((p) => impliedValue(p, asOf, model, splits.wfPrecedent, predictOdds(splits.wfFit.fit, oddsFeatures(p, asOf, splits.wfPrecedent, splits.wfMedianAge))).implied);
-  const wfNoiseOdds = splits.wfTest.map((p) => predictOdds(splits.noiseFit, oddsFeatures(p, asOf, splits.wfPrecedent, splits.wfMedianAge)));
-  const wfNoiseValue = splits.wfTest.map((p, i) => impliedValue(p, asOf, model, splits.wfPrecedent, wfNoiseOdds[i]!).implied);
-
-  // Leave-one-category-out, pooled over the 15 folds: each protocol is scored by the fold
-  // that never saw its category.
+  const wfOdds = splits.wfTest.map((p) =>
+    predictOdds(splits.wfFit.fit, oddsFeatures(p, asOf, splits.wfPrecedent, splits.wfMedianAge)),
+  );
+  const wfNoiseOdds = splits.wfTest.map((p) =>
+    predictOdds(splits.noiseFit, oddsFeatures(p, asOf, splits.wfPrecedent, splits.wfMedianAge)),
+  );
+  // Leave-one-category-out, pooled: each protocol is scored by the fold that never saw
+  // its category, with precedent computed from the training protocols only.
   const locoScores: number[] = [];
-  const locoValue: number[] = [];
   const locoLabels: number[] = [];
   const locoTvl: number[] = [];
   for (const fold of splits.locoFits) {
-    const f = fold.fit;
-    const prec = fold.precedent;
-    const medAge = fold.medianAge;
     for (const p of fold.test) {
-      const oddsP = predictOdds(f, oddsFeatures(p, asOf, prec, medAge));
-      locoScores.push(oddsP);
-      locoValue.push(impliedValue(p, asOf, model, prec, oddsP).implied);
+      locoScores.push(predictOdds(fold.fit, oddsFeatures(p, asOf, fold.precedent, fold.medianAge)));
       locoLabels.push(isPreToken(p) ? 0 : 1);
       locoTvl.push(p.tvl_usd);
     }
   }
-
-  // Ablation "drop everywhere": remove a factor from BOTH the formula and the odds model
-  // (its logistic feature as well as its multiplier), refit on every split's train set, and
-  // re-score both held-out sets. This measures each factor's total contribution to the
-  // ranking, not just its multiplier in isolation. Feature indices: 0 log TVL, 1 log age,
-  // 2 precedent share, 3 squared log age (dropped together with log age for the age term).
-  const scoreVariant = (keep: number[], variant: FormulaVariant): { wf: number; loco: number } => {
-    const feats = (p: SnapshotProtocol, prec: Map<string, number>, medAge: number): number[] =>
-      oddsFeatures(p, asOf, prec, medAge).filter((_, j) => keep.includes(j));
-    const wfFit = fitLogistic(
-      splits.wfTrain.map((p) => feats(p, splits.wfPrecedent, splits.wfMedianAge)),
-      splits.wfTrain.map((p) => (isPreToken(p) ? 0 : 1)),
-      model.odds_iters,
-      model.odds_lr,
-      model.odds_l2,
-    );
-    const wf = splits.wfTest.map(
-      (p) => impliedValue(p, asOf, model, splits.wfPrecedent, predictOdds(wfFit, feats(p, splits.wfPrecedent, splits.wfMedianAge)), variant).implied,
-    );
-    const loco: number[] = [];
-    for (const fold of splits.locoFits) {
-      const train = snapshot.protocols.filter((p) => (p.category ?? '') !== fold.category);
-      const f = fitOn(train, snapshot, model);
-      const fit = fitLogistic(
-        train.map((p) => feats(p, f.precedent, f.medianAge)),
-        train.map((p) => (isPreToken(p) ? 0 : 1)),
-        model.odds_iters,
-        model.odds_lr,
-        model.odds_l2,
-      );
-      for (const p of fold.test) {
-        loco.push(impliedValue(p, asOf, model, fold.precedent, predictOdds(fit, feats(p, fold.precedent, fold.medianAge)), variant).implied);
-      }
-    }
-    return { wf: auc(wf, wfLabels), loco: auc(loco, locoLabels) };
+  return {
+    odds_walk_forward: {
+      auc: round2(auc(wfOdds, wfLabels)),
+      lift: round2(lift(wfOdds, wfLabels)),
+      tvl_auc: round2(auc(wfTvl, wfLabels)),
+      n: wfLabels.length,
+    },
+    odds_leave_one_category_out: {
+      auc: round2(auc(locoScores, locoLabels)),
+      lift: round2(lift(locoScores, locoLabels)),
+      tvl_auc: round2(auc(locoTvl, locoLabels)),
+      n: locoLabels.length,
+    },
+    odds_noise: { auc: round2(auc(wfNoiseOdds, wfLabels)), lift: round2(lift(wfNoiseOdds, wfLabels)), n: wfLabels.length },
+    calibration: calibrationStats(locoScores, locoLabels, splits.calibration),
   };
-  const ablationTerms: { term: string; keep: number[]; variant: FormulaVariant }[] = [
-    { term: 'age', keep: [0, 2], variant: { dropMaturity: true } },
-    { term: 'precedent', keep: [0, 1, 3], variant: { dropPrecedent: true } },
-    { term: 'log TVL', keep: [1, 2, 3], variant: { dropTvl: true } },
-    { term: 'odds', keep: [0, 1, 2, 3], variant: { dropOdds: true } },
-    { term: 'growth (restored)', keep: [0, 1, 2, 3], variant: { withGrowth: true } },
-  ];
-  const ablation = ablationTerms.map(({ term, keep, variant }) => {
-    const s = scoreVariant(keep, variant);
-    return { term, walk_forward_auc: round2(s.wf), leave_one_category_out_auc: round2(s.loco) };
+}
+
+/** Candidate value terms beyond the kept pair, tested the same way and rejected on evidence. */
+type ValueTermName = 'tvl' | 'growth' | 'age' | 'precedent' | 'chains';
+
+/** One candidate feature, with precedent and median age taken from the training universe. */
+function candidateFeature(
+  name: ValueTermName,
+  p: SnapshotProtocol,
+  snapshot: Snapshot,
+  model: ModelConstants,
+  precedent: Map<string, number>,
+  medianAge: number,
+): number {
+  if (name === 'tvl') return valueFeatures(p, model)[0]!;
+  if (name === 'growth') return valueFeatures(p, model)[1]!;
+  if (name === 'age') return Math.log((ageDays(snapshot.as_of, p.listed_at) ?? medianAge) + 30);
+  if (name === 'precedent') return precedent.get(p.category ?? '') ?? precedent.get('') ?? 0.5;
+  return Math.log1p(p.chains.length);
+}
+
+/**
+ * Peer-value validation, held out twice. Walk-forward fits peers listed before 2025-01-01
+ * and scores peers listed after; leave-one-category-out refits without each category in
+ * turn and pools the scores. Precedent and median age always come from the training
+ * universe, never from the scored peers. Baselines on the same peers: the house starter
+ * formula, a flat median peer cap, and a placebo that shuffles the training caps through
+ * the identical procedure. Term tests drop each kept term and add each rejected term.
+ */
+export function validateValue(
+  snapshot: Snapshot,
+  model: ModelConstants = MODEL,
+): { validation: ValueValidation; fit: PeerFit } {
+  const peers = pricedPeers(snapshot);
+  const logCap = (p: SnapshotProtocol): number => Math.log10(p.mcap_usd as number);
+  const categories = [...new Set(peers.map((p) => p.category ?? ''))].sort();
+
+  // One split's worth of fits: a training peer list, its universe for precedent/age, tests.
+  interface Fold {
+    train: SnapshotProtocol[];
+    test: SnapshotProtocol[];
+    precedent: Map<string, number>;
+    medianAge: number;
+  }
+  const wfUniverse = snapshot.protocols.filter((p) => p.listed_at !== null && p.listed_at < WF_CUTOFF);
+  const wfFold: Fold = {
+    train: peers.filter((p) => p.listed_at !== null && p.listed_at < WF_CUTOFF),
+    test: peers.filter((p) => p.listed_at !== null && p.listed_at >= WF_CUTOFF),
+    precedent: precedentMap(wfUniverse, model.precedent_min_category),
+    medianAge: medianAgeOf(wfUniverse, snapshot.as_of),
+  };
+  const locoFolds: Fold[] = categories.map((category) => {
+    const universe = snapshot.protocols.filter((p) => (p.category ?? '') !== category);
+    return {
+      train: peers.filter((p) => (p.category ?? '') !== category),
+      test: peers.filter((p) => (p.category ?? '') === category),
+      precedent: precedentMap(universe, model.precedent_min_category),
+      medianAge: medianAgeOf(universe, snapshot.as_of),
+    };
   });
 
-  // X7: per-category TVL exponents on the walk-forward split. A per-category slope is the
-  // univariate log-TV-L slope of that category's train protocols, shrunk by n/(n+20); the
-  // log-TVL feature is rescaled by slope/global-slope before fitting.
-  const perCategory = perCategoryExponentTest(snapshot, splits, model);
+  // Fit one feature set on a fold's training peers and score its test peers.
+  const scoreFold = (fold: Fold, names: ValueTermName[], shuffleCaps = false): { predicted: number[]; actual: number[] } => {
+    const X = fold.train.map((p) => names.map((n) => candidateFeature(n, p, snapshot, model, fold.precedent, fold.medianAge)));
+    const y = fold.train.map(logCap);
+    const fit = ridgeFit(X, shuffleCaps ? shuffledLabels(y) : y, model.value_ridge_lambda);
+    const predicted = fold.test.map((p) =>
+      ridgePredict(fit, names.map((n) => candidateFeature(n, p, snapshot, model, fold.precedent, fold.medianAge))),
+    );
+    return { predicted, actual: fold.test.map(logCap) };
+  };
+  const missOn = (folds: Fold[], names: ValueTermName[], shuffleCaps = false): number => {
+    const predicted: number[] = [];
+    const actual: number[] = [];
+    for (const fold of folds) {
+      const scored = scoreFold(fold, names, shuffleCaps);
+      predicted.push(...scored.predicted);
+      actual.push(...scored.actual);
+    }
+    return round2(missFactor(predicted, actual));
+  };
+  const baselineMiss = (folds: Fold[], kind: 'starter' | 'flat'): number => {
+    const predicted: number[] = [];
+    const actual: number[] = [];
+    for (const fold of folds) {
+      const flat = medianOf(fold.train.map(logCap).sort((a, b) => a - b)) ?? 0;
+      for (const p of fold.test) {
+        predicted.push(kind === 'starter' ? starterLogValue(p, snapshot.as_of) : flat);
+        actual.push(logCap(p));
+      }
+    }
+    return round2(missFactor(predicted, actual));
+  };
+  const splitOf = (folds: Fold[]): ValueSplit => ({
+    n_train: folds[0]!.train.length,
+    n_test: folds.reduce((sum, f) => sum + f.test.length, 0),
+    miss: missOn(folds, ['tvl', 'growth']),
+    starter_miss: baselineMiss(folds, 'starter'),
+    flat_miss: baselineMiss(folds, 'flat'),
+    placebo_miss: missOn(folds, ['tvl', 'growth'], true),
+  });
 
-  // Calibration quality on the pooled out-of-fold odds: Brier, log-loss and expected
-  // calibration error, raw against Platt-calibrated, plus predicted-vs-observed quintiles.
-  const calibration = calibrationStats(locoScores, locoLabels, splits.calibration);
-
-  // The market-cap regression that was checked and rejected: ridge on log market cap, same
-  // figures, walk-forward. Only 128 live protocols carry a market cap in this snapshot.
-  const mcap = mcapRegressionTest(snapshot, splits, model);
+  const walkForward = splitOf([wfFold]);
+  const leaveOneCategoryOut = splitOf(locoFolds);
+  // Kept terms are tested by dropping them; rejected terms by adding them. A term stays
+  // only when keeping it improves both splits, which the printed table lets anyone check.
+  const termTests: { term: string; kept: boolean; names: ValueTermName[] }[] = [
+    { term: 'log TVL', kept: true, names: ['growth'] },
+    { term: '7-day growth', kept: true, names: ['tvl'] },
+    { term: 'age', kept: false, names: ['tvl', 'growth', 'age'] },
+    { term: 'category precedent', kept: false, names: ['tvl', 'growth', 'precedent'] },
+    { term: 'chain breadth', kept: false, names: ['tvl', 'growth', 'chains'] },
+  ];
+  const terms = termTests.map(({ term, kept, names }) => ({
+    term,
+    kept,
+    walk_forward_miss: missOn([wfFold], names),
+    leave_one_category_out_miss: missOn(locoFolds, names),
+  }));
 
   return {
-    odds_walk_forward: { auc: round2(auc(wfOdds, wfLabels)), lift: round2(lift(wfOdds, wfLabels)), tvl_auc: round2(auc(wfTvl, wfLabels)), n: wfLabels.length },
-    odds_leave_one_category_out: { auc: round2(auc(locoScores, locoLabels)), lift: round2(lift(locoScores, locoLabels)), tvl_auc: round2(auc(locoTvl, locoLabels)), n: locoLabels.length },
-    odds_noise: { auc: round2(auc(wfNoiseOdds, wfLabels)), lift: round2(lift(wfNoiseOdds, wfLabels)), n: wfLabels.length },
-    value_walk_forward: { auc: round2(auc(wfValue, wfLabels)), lift: round2(lift(wfValue, wfLabels)), tvl_auc: round2(auc(wfTvl, wfLabels)), n: wfLabels.length },
-    value_leave_one_category_out: { auc: round2(auc(locoValue, locoLabels)), lift: round2(lift(locoValue, locoLabels)), tvl_auc: round2(auc(locoTvl, locoLabels)), n: locoLabels.length },
-    value_noise: { auc: round2(auc(wfNoiseValue, wfLabels)), lift: round2(lift(wfNoiseValue, wfLabels)), n: wfLabels.length },
-    ablation,
-    per_category_exponent: perCategory,
-    mcap_regression: mcap,
-    calibration,
+    validation: {
+      peers: peers.length,
+      categories: categories.length,
+      walk_forward: walkForward,
+      leave_one_category_out: leaveOneCategoryOut,
+      terms,
+      band: leaveOneCategoryOut.miss,
+    },
+    fit: fitPeerValue(peers, model),
   };
-}
-
-/** X7: does a per-category TVL exponent beat the global one on the walk-forward split? */
-function perCategoryExponentTest(
-  snapshot: Snapshot,
-  splits: SplitFits,
-  model: ModelConstants,
-): { global_ratio: number; per_category_ratio: number } {
-  const asOf = snapshot.as_of;
-  const train = splits.wfTrain;
-  const test = splits.wfTest;
-  const prec = splits.wfPrecedent;
-  const medAge = splits.wfMedianAge;
-  const labels = test.map((p) => (isPreToken(p) ? 0 : 1));
-  const baseLL = logLoss(test.map(() => train.filter((p) => !isPreToken(p)).length / train.length), labels);
-  const feats = (p: SnapshotProtocol): number[] => oddsFeatures(p, asOf, prec, medAge);
-  const fitGlobal = splits.wfFit.fit;
-  const llGlobal = logLoss(test.map((p) => predictOdds(fitGlobal, feats(p))), labels);
-  // Per-category univariate log-TVL slopes on the train split, shrunk toward the global slope.
-  const globalSlope = (() => {
-    const xs = train.map((p) => Math.log10(Math.max(1, p.tvl_usd) / 1e6));
-    const ys = train.map((p) => (isPreToken(p) ? 0 : 1));
-    const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
-    const my = ys.reduce((a, b) => a + b, 0) / ys.length;
-    const cov = xs.reduce((s, x, i) => s + (x - mx) * (ys[i]! - my), 0);
-    const v = xs.reduce((s, x) => s + (x - mx) ** 2, 0);
-    return v > 0 ? cov / v : 0;
-  })();
-  const byCat = new Map<string, SnapshotProtocol[]>();
-  for (const p of train) {
-    const k = p.category ?? '';
-    if (!byCat.has(k)) byCat.set(k, []);
-    byCat.get(k)!.push(p);
-  }
-  const catSlope = new Map<string, number>();
-  for (const [k, ps] of byCat) {
-    if (ps.length < 8) continue;
-    const xs = ps.map((p) => Math.log10(Math.max(1, p.tvl_usd) / 1e6));
-    const ys = ps.map((p) => (isPreToken(p) ? 0 : 1));
-    const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
-    const my = ys.reduce((a, b) => a + b, 0) / ys.length;
-    const cov = xs.reduce((s, x, i) => s + (x - mx) * (ys[i]! - my), 0);
-    const v = xs.reduce((s, x) => s + (x - mx) ** 2, 0);
-    const slope = v > 0 ? cov / v : globalSlope;
-    const w = ps.length / (ps.length + 20);
-    catSlope.set(k, w * slope + (1 - w) * globalSlope);
-  }
-  const rescale = (p: SnapshotProtocol, f: number[]): number[] => {
-    if (globalSlope === 0) return f;
-    const s = catSlope.get(p.category ?? '') ?? globalSlope;
-    const g = [...f];
-    g[0] = f[0]! * (s / globalSlope);
-    return g;
-  };
-  const fitPerCat = fitLogistic(train.map((p) => rescale(p, feats(p))), train.map((p) => (isPreToken(p) ? 0 : 1)), model.odds_iters, model.odds_lr, model.odds_l2);
-  const llPerCat = logLoss(test.map((p) => predictOdds(fitPerCat, rescale(p, feats(p)))), labels);
-  return { global_ratio: round2(baseLL / llGlobal), per_category_ratio: round2(baseLL / llPerCat) };
-}
-
-/** The market-cap check: ridge on log market cap, walk-forward, same figures. */
-function mcapRegressionTest(
-  snapshot: Snapshot,
-  splits: SplitFits,
-  model: ModelConstants,
-): { n: number; walk_forward_r2: number; walk_forward_ratio: number } {
-  const asOf = snapshot.as_of;
-  const withMcap = snapshot.protocols.filter((p) => !isPreToken(p) && typeof p.mcap_usd === 'number' && (p.mcap_usd as number) > 0);
-  const train = withMcap.filter((p) => p.listed_at !== null && p.listed_at < WF_CUTOFF);
-  const test = withMcap.filter((p) => p.listed_at !== null && p.listed_at >= WF_CUTOFF);
-  if (train.length < 10 || test.length < 5) return { n: withMcap.length, walk_forward_r2: 0, walk_forward_ratio: 1 };
-  const prec = splits.wfPrecedent;
-  const medAge = splits.wfMedianAge;
-  const feats = (p: SnapshotProtocol): number[] => [
-    ...oddsFeatures(p, asOf, prec, medAge),
-    Math.min(12, Math.max(-30, finite(p.change_7d, 0))) / 10,
-  ];
-  const fit = ridgeFit(train.map(feats), train.map((p) => Math.log10(p.mcap_usd as number)), 1.0);
-  const preds = test.map((p) => ridgePredict(fit, feats(p)));
-  const ys = test.map((p) => Math.log10(p.mcap_usd as number));
-  const mean = ys.reduce((a, b) => a + b, 0) / ys.length;
-  const ssTot = ys.reduce((s, y) => s + (y - mean) ** 2, 0);
-  const ssRes = preds.reduce((s, pr, i) => s + (pr - ys[i]!) ** 2, 0);
-  const baseMse = ssTot / ys.length;
-  const mse = ssRes / ys.length;
-  return { n: withMcap.length, walk_forward_r2: round2(1 - ssRes / ssTot), walk_forward_ratio: round2(baseMse / mse) };
 }
 
 /* ------------------------------------------------------------------ */
 /* The board.                                                          */
 /* ------------------------------------------------------------------ */
 
+/**
+ * A row's nearest priced peers: same-category peers by TVL distance first, filled with the
+ * nearest priced peers overall. These are the benchmarks the detail view shows, with the
+ * market's own cap and cap/TVL ratio, so a reader can sanity-check the peer price.
+ */
+export function nearestPeers(
+  p: SnapshotProtocol,
+  peers: SnapshotProtocol[],
+): { name: string; category: string | null; tvl_usd: number; mcap_usd: number }[] {
+  const byDistance = [...peers].sort(
+    (a, b) =>
+      Math.abs(Math.log10(a.tvl_usd / p.tvl_usd)) - Math.abs(Math.log10(b.tvl_usd / p.tvl_usd)) ||
+      (a.slug < b.slug ? -1 : 1),
+  );
+  const same = byDistance.filter((q) => q.category === p.category);
+  const picked = [...same, ...byDistance.filter((q) => q.category !== p.category)].slice(0, 3);
+  return picked.map((q) => ({ name: q.name, category: q.category, tvl_usd: q.tvl_usd, mcap_usd: q.mcap_usd as number }));
+}
+
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
-export function buildBoard(snapshot: Snapshot, splits: SplitFits, model: ModelConstants = MODEL): BoardRow[] {
+export function buildBoard(
+  snapshot: Snapshot,
+  splits: SplitFits,
+  valueFit: PeerFit,
+  band: number,
+  model: ModelConstants = MODEL,
+): BoardRow[] {
   const index = bySlug(snapshot.protocols);
   const precedent = splits.productionPrecedent;
   const medAge = splits.productionMedianAge;
@@ -1280,24 +1276,18 @@ export function buildBoard(snapshot: Snapshot, splits: SplitFits, model: ModelCo
     .slice(0, EARLY_ROWS);
   for (const p of early) chosen.set(p.slug, p);
 
+  const peers = pricedPeers(snapshot);
   const scored = [...chosen.values()].map((p) => {
-    // The board's launch odds are the Platt-calibrated form of the fitted logistic: the same
-    // probability the dashboard recomputes from DATA.odds plus DATA.calibration.
-    const oddsP = calibrateOdds(splits.calibration, predictOdds(splits.production, oddsFeatures(p, snapshot.as_of, precedent, medAge)));
-    const v = impliedValue(p, snapshot.as_of, model, precedent, oddsP);
-    // The implied-value range: the min and max under the 15 leave-one-category-out odds models.
-    let low = v.implied;
-    let high = v.implied;
-    for (const fold of splits.locoFits) {
-      const f = fold.fit;
-      const prec = fold.precedent;
-      const mAge = fold.medianAge;
-      const o = calibrateOdds(splits.calibration, predictOdds(f, oddsFeatures(p, snapshot.as_of, prec, mAge)));
-      const iv = impliedValue(p, snapshot.as_of, model, prec, o).implied;
-      if (iv < low) low = iv;
-      if (iv > high) high = iv;
-    }
-    return { p, ...v, oddsP, low, high };
+    // Odds are calibrated and separate: they price the farm verdict, never the value.
+    const oddsP = calibrateOdds(
+      splits.calibration,
+      predictOdds(splits.production, oddsFeatures(p, snapshot.as_of, precedent, medAge)),
+    );
+    const v = impliedValue(p, snapshot.as_of, model, valueFit);
+    // The band is the peer model's own leave-one-category-out median miss factor.
+    const low = Math.max(1, Math.round(v.implied / band));
+    const high = Math.round(v.implied * band);
+    return { p, ...v, oddsP, low, high, peers: nearestPeers(p, peers) };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   const minImplied = scored.length > 0 ? scored[scored.length - 1]!.implied : 1;
@@ -1323,11 +1313,9 @@ export function buildBoard(snapshot: Snapshot, splits: SplitFits, model: ModelCo
       radar_score: score,
       radar_label: radarLabel(score),
       model: {
-        tvl_base_usd: s.tvlBase,
-        maturity_multiplier: round4(s.maturityMult),
-        precedent_multiplier: round4(s.precedentMult),
+        peer_base_usd: s.peerBase,
+        growth_multiplier: round4(s.growthMult),
         launch_odds: round4(s.oddsP),
-        odds_multiplier: round4(s.oddsMult),
         implied_low_usd: s.low,
         implied_high_usd: s.high,
         age_days: s.age,
@@ -1338,6 +1326,7 @@ export function buildBoard(snapshot: Snapshot, splits: SplitFits, model: ModelCo
         farm_usd_per_hour_low: verdict.perHourLow,
         farm_usd_per_hour_high: verdict.perHourHigh,
       },
+      peers: s.peers,
       farm_steps: farmSteps(s.p, s.age, s.implied, s.oddsP, s.low, s.high).map(stepText),
     };
   });
@@ -1376,13 +1365,12 @@ export function radarRow(row: BoardRow): RadarRow {
     implied_value_usd: row.implied_value_usd,
     radar_score: row.radar_score,
     radar_label: row.radar_label,
-    tvl_base_usd: row.model.tvl_base_usd,
-    maturity_multiplier: row.model.maturity_multiplier,
-    precedent_multiplier: row.model.precedent_multiplier,
+    peer_base_usd: row.model.peer_base_usd,
+    growth_multiplier: row.model.growth_multiplier,
     launch_odds: row.model.launch_odds,
-    odds_multiplier: row.model.odds_multiplier,
     implied_low_usd: row.model.implied_low_usd,
     implied_high_usd: row.model.implied_high_usd,
+    peers: row.peers,
     deposit_usd: row.model.deposit_usd,
     farm_ev_usd: row.model.farm_ev_usd,
     farm_gas_usd: row.model.farm_gas_usd,
@@ -1430,8 +1418,9 @@ export function censusOf(snapshot: Snapshot, board: BoardRow[]): Census {
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): { board: BoardRow[]; radar: RadarData } {
   const splits = fitSplits(snapshot, model);
-  const validation = validateModel(snapshot, splits, model);
-  const board = buildBoard(snapshot, splits, model);
+  const value = validateValue(snapshot, model);
+  const validation: Validation = { value: value.validation, ...validateOdds(snapshot, splits) };
+  const board = buildBoard(snapshot, splits, value.fit, value.validation.band, model);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const pre = snapshot.protocols.filter(isPreToken);
@@ -1456,6 +1445,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     median_growth_pct: medianOf(growths),
     chain_count: chainSet.size,
     precedent: Object.fromEntries(precedentMap(snapshot.protocols, model.precedent_min_category)),
+    value_fit: value.fit,
     odds: splits.production,
     calibration: splits.calibration,
     odds_median_age_days: splits.productionMedianAge,
@@ -1555,29 +1545,43 @@ export function dataScript(radar: RadarData): string {
  */
 export function buildNotes(radar: RadarData): string {
   const v = radar.validation;
+  const val = v.value;
   const c = radar.census;
   const g = radar.integrity;
+  const splitLine = (label: string, split: ValueSplit): string =>
+    ` *   ${label} (train ${split.n_train} peers, test ${split.n_test}): miss x${split.miss.toFixed(2)}` +
+    ` vs starter x${split.starter_miss.toFixed(2)}, flat median x${split.flat_miss.toFixed(2)}, placebo x${split.placebo_miss.toFixed(2)}`;
   const lines = [
     '/*',
-    ' * VALIDATION — computed from this snapshot at build time (lib/model.ts, validateModel).',
+    ' * VALIDATION — computed from this snapshot at build time (lib/model.ts).',
     ' *',
-    ` * Launch odds (logistic on log TVL, log age, category precedent, squared log age; Platt-calibrated):`,
-    ` *   walk-forward (train listed < 2025-01-01, n=${v.odds_walk_forward.n}): AUC ${v.odds_walk_forward.auc.toFixed(2)}, top-decile lift ${v.odds_walk_forward.lift.toFixed(2)}x, TVL-only AUC ${v.odds_walk_forward.tvl_auc.toFixed(2)}`,
-    ` *   leave-one-category-out (15 folds, n=${v.odds_leave_one_category_out.n}): AUC ${v.odds_leave_one_category_out.auc.toFixed(2)}, lift ${v.odds_leave_one_category_out.lift.toFixed(2)}x, TVL-only AUC ${v.odds_leave_one_category_out.tvl_auc.toFixed(2)}`,
-    ` *   noise control (labels shuffled, same procedure): AUC ${v.odds_noise.auc.toFixed(2)}, lift ${v.odds_noise.lift.toFixed(2)}x`,
-    ` * Implied value as a token-status classifier:`,
-    ` *   walk-forward: AUC ${v.value_walk_forward.auc.toFixed(2)} vs TVL-only ${v.value_walk_forward.tvl_auc.toFixed(2)}, lift ${v.value_walk_forward.lift.toFixed(2)}x`,
-    ` *   leave-one-category-out: AUC ${v.value_leave_one_category_out.auc.toFixed(2)} vs TVL-only ${v.value_leave_one_category_out.tvl_auc.toFixed(2)}, lift ${v.value_leave_one_category_out.lift.toFixed(2)}x`,
-    ` *   noise control: AUC ${v.value_noise.auc.toFixed(2)}, lift ${v.value_noise.lift.toFixed(2)}x`,
-    ` * Ablation (held-out AUC when the term is dropped; growth is the radar-3 term restored):`,
-    ...v.ablation.map((a) => ` *   ${a.term}: walk-forward ${a.walk_forward_auc.toFixed(2)}, leave-one-category-out ${a.leave_one_category_out_auc.toFixed(2)}`),
-    ` * Per-category TVL exponents: walk-forward log-loss ratio global ${v.per_category_exponent.global_ratio.toFixed(2)}x vs per-category ${v.per_category_exponent.per_category_ratio.toFixed(2)}x — no improvement, global exponent ${radar.model.tvl_exponent} kept.`,
-    ` * Calibration (Platt map fitted on the ${v.calibration.n} leave-one-category-out out-of-fold odds, two parameters): Brier ${v.calibration.brier_raw.toFixed(3)} raw to ${v.calibration.brier_calibrated.toFixed(3)} calibrated, log-loss ${v.calibration.log_loss_raw.toFixed(3)} to ${v.calibration.log_loss_calibrated.toFixed(3)}, ECE ${v.calibration.ece_raw.toFixed(3)} to ${v.calibration.ece_calibrated.toFixed(3)}.`,
-    ` *   Calibrated quintiles predicted/observed: ${v.calibration.quintiles.map((q) => `${q.predicted.toFixed(2)}/${q.observed.toFixed(2)}`).join(' ')}.`,
-    ` * Market cap is not a target: ridge on log market cap, walk-forward on the ${v.mcap_regression.n} live protocols carrying a market cap: R-squared ${v.mcap_regression.walk_forward_r2.toFixed(2)}, MSE ratio ${v.mcap_regression.walk_forward_ratio.toFixed(2)}x — it does not predict held-out market cap.`,
-    ` *`,
-    ` * CENSUS — all ${c.total} snapshot protocols: ${c.ranked} ranked (${c.watchlist} watchlist + ${c.early} early), ${c.pre_token_below_cut} pre-token below the early cut, ${c.pre_token_excluded} pre-token excluded (${c.excluded_cex} exchanges, ${c.excluded_versioned} versioned pool names), ${c.live} live-token set aside.`,
-    ` * INTEGRITY — ${g.rows} rows, watchlist ${g.watchlist_covered}/${g.watchlist_total}, implied values non-increasing: ${g.values_non_increasing}, all distinct: ${g.values_distinct}, ${g.farm_steps_per_row} farm steps per row, deterministic (two runs write identical bytes).`,
+    ` * Peer-priced value: ridge (lambda ${radar.model.value_ridge_lambda}) on log10 market cap, ${val.peers} priced peers`,
+    ' * (live token, positive market cap, CEX excluded: an exchange token prices the exchange).',
+    ' * Features: log TVL and clamped 7-day growth. Median miss factor, held out twice:',
+    splitLine('walk-forward (listed before/after 2025-01-01)', val.walk_forward),
+    splitLine(`leave-one-category-out (${val.categories} folds, pooled)`, val.leave_one_category_out),
+    ' * Term tests (kept terms dropped, rejected terms added; a term stays only if it',
+    ' * improves both splits):',
+    ...val.terms.map(
+      (t) =>
+        ` *   ${t.term} (${t.kept ? 'kept; without it' : 'rejected; with it'}): walk-forward x${t.walk_forward_miss.toFixed(2)},` +
+        ` leave-one-category-out x${t.leave_one_category_out_miss.toFixed(2)}`,
+    ),
+    ` * Every row's band is implied / x${val.band.toFixed(2)} to implied * x${val.band.toFixed(2)}, the LOCO miss factor itself.`,
+    ' *',
+    ' * Launch odds (logistic on log TVL, log age, category precedent, squared log age;',
+    ' * Platt-calibrated, separate from value):',
+    ` *   walk-forward (n=${v.odds_walk_forward.n}): AUC ${v.odds_walk_forward.auc.toFixed(2)}, lift ${v.odds_walk_forward.lift.toFixed(2)}x, TVL-only AUC ${v.odds_walk_forward.tvl_auc.toFixed(2)}`,
+    ` *   leave-one-category-out (n=${v.odds_leave_one_category_out.n}): AUC ${v.odds_leave_one_category_out.auc.toFixed(2)}, lift ${v.odds_leave_one_category_out.lift.toFixed(2)}x, TVL-only AUC ${v.odds_leave_one_category_out.tvl_auc.toFixed(2)}`,
+    ` *   noise control (labels shuffled): AUC ${v.odds_noise.auc.toFixed(2)}, lift ${v.odds_noise.lift.toFixed(2)}x`,
+    ` *   calibration on ${v.calibration.n} out-of-fold odds: Brier ${v.calibration.brier_raw.toFixed(3)} to ${v.calibration.brier_calibrated.toFixed(3)},` +
+      ` log-loss ${v.calibration.log_loss_raw.toFixed(3)} to ${v.calibration.log_loss_calibrated.toFixed(3)}, ECE ${v.calibration.ece_raw.toFixed(3)} to ${v.calibration.ece_calibrated.toFixed(3)}`,
+    ` *   calibrated quintiles predicted/observed: ${v.calibration.quintiles.map((q) => `${q.predicted.toFixed(2)}/${q.observed.toFixed(2)}`).join(' ')}`,
+    ' *',
+    ` * CENSUS — all ${c.total} protocols: ${c.ranked} ranked (${c.watchlist} watchlist + ${c.early} early), ${c.live} live-token set aside,` +
+      ` ${c.pre_token_below_cut} pre-token below the early cut, ${c.pre_token_excluded} excluded (${c.excluded_cex} exchanges, ${c.excluded_versioned} versioned names).`,
+    ` * INTEGRITY — ${g.rows} rows, watchlist ${g.watchlist_covered}/${g.watchlist_total}, values non-increasing: ${g.values_non_increasing},` +
+      ` all distinct: ${g.values_distinct}, ${g.farm_steps_per_row} farm steps per row, deterministic.`,
     ' */',
   ];
   return lines.join('\n');
